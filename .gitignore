@@ -1,0 +1,13 @@
+BRIEF.md
+data/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.mp4
+*.webm
+*.mkv
+*.jpg
+*.wav
+*.json
+*.safetensors
+.env
