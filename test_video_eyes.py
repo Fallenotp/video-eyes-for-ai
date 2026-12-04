@@ -1,3 +1,7 @@
+import io
+import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -51,24 +55,153 @@ def test_whisper_segments_become_timestamped_transcript():
     assert parse_transcript({"segments": []}) == []
 
 
-
-def test_extract_handles_silent_clip_with_samples_after_last_frame(monkeypatch):
+def test_extract_replaces_broken_cache_with_real_silent_clip(monkeypatch):
     with TemporaryDirectory(dir=Path(__file__).parent) as temp:
         directory = Path(temp)
+        url = "https://example.com/clip.mp4"
+        cache = directory / "work" / video_id(url)
+        cache.mkdir(parents=True)
         clip = directory / "clip.mp4"
         subprocess.run(
-            ["/opt/homebrew/bin/ffmpeg", "-v", "error", "-f", "lavfi",
+            [shutil.which("ffmpeg") or shutil.which("ffmpeg", path="/opt/homebrew/bin"), "-v", "error", "-f", "lavfi",
              "-i", "testsrc2=size=96x64:rate=4:duration=1", "-c:v", "mpeg4", str(clip)],
             check=True, timeout=20,
         )
         monkeypatch.setattr(video_eyes, "ROOT", directory)
-        monkeypatch.setattr(video_eyes, "video_fetch", lambda url: {
-            "id": video_id(url), "video_path": str(clip), "metadata": {"duration": 1},
-        })
+        monkeypatch.setattr("socket.getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("8.8.8.8", 0))])
+        (cache / "video").write_text("not a video")
+        run = video_eyes._run
+        downloads = []
 
-        result = video_eyes.video_extract("https://example.com/clip.mp4")
+        def fake_download(tool, *args, cwd, timeout):
+            if tool != "yt-dlp":
+                return run(tool, *args, cwd=cwd, timeout=timeout)
+            downloads.append(tool)
+            destination = cwd / "video.mp4"
+            shutil.copyfile(clip, destination)
+            (cwd / "video.info.json").write_text('{"duration": 1}')
+            return str(destination)
 
+        monkeypatch.setattr(video_eyes, "_run", fake_download)
+
+        (cache / "video.info.json").write_text('{"duration": 1}')
+
+        result = video_eyes.video_extract(url)
+
+        assert downloads == ["yt-dlp"]
         assert result["transcript"] == []
         assert len(result["frames"]) == 12
         assert result["frames"][-1]["t"] > 0.75
         assert all(Path(frame["path"]).stat().st_size > 0 for frame in result["frames"])
+
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("tool", ["yt-dlp", "ffmpeg", "ffprobe", "mlx_whisper"])
+def test_run_uses_path_and_sets_offline_for_snapshot(monkeypatch, tmp_path, cached, tool):
+    monkeypatch.setattr(video_eyes, "ROOT", tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    (tmp_path / "cache/hf").mkdir(parents=True)
+    if cached:
+        (tmp_path / "cache/hf/hub/models--mlx-community--whisper-large-v3-turbo"
+         / "snapshots/revision").mkdir(parents=True)
+    executable = tmp_path / tool
+    executable.write_text('#!/bin/sh\nprintf "%s|%s" "$HF_HOME" "${HF_HUB_OFFLINE-unset}"\n')
+    executable.chmod(0o755)
+    offline = "1" if cached else "unset"
+    assert video_eyes._run(tool, cwd=tmp_path, timeout=5) == f"{tmp_path}/cache/hf|{offline}"
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "169.254.169.254", "10.1.2.3",
+                                     "::1", "224.0.0.1", "240.0.0.1", "::"])
+def test_fetch_rejects_nonpublic_addresses(monkeypatch, tmp_path, address):
+    monkeypatch.setattr(video_eyes, "ROOT", tmp_path)
+    monkeypatch.setattr(video_eyes, "_run", lambda *a, **kw: pytest.fail("ran a subprocess"))
+    host = f"[{address}]" if ":" in address else address
+    with pytest.raises(ValueError, match="public"):
+        video_eyes.video_fetch(f"http://{host}/video")
+
+
+@pytest.mark.parametrize("first_seek", ["error", "empty"])
+@pytest.mark.parametrize("broken_cache", [False, True])
+def test_extract_recovers_and_uses_positive_duration(monkeypatch, tmp_path, first_seek, broken_cache):
+    url = "https://example.com/video"
+    monkeypatch.setattr(video_eyes, "ROOT", tmp_path)
+    monkeypatch.setattr("socket.getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("8.8.8.8", 0))])
+    directory = tmp_path / "work" / video_id(url)
+    directory.mkdir(parents=True)
+    source = directory / "video"
+    source.write_text("broken" if broken_cache else "clip")
+    (directory / "video.info.json").write_text('{"duration": 12.5}')
+    monkeypatch.setattr(video_eyes, "_executable", lambda tool: str(tmp_path / tool))
+    if broken_cache:
+        stale = directory / "transcript.json"
+        stale.write_text('[{"text": "old"}]')
+        os.utime(stale, (1, 1))
+    downloads = []
+    seeks = []
+
+    def run(tool, *args, cwd, timeout):
+        if tool == "yt-dlp":
+            downloads.append(args)
+            clip = cwd / "video.mp4"
+            clip.write_text("clip")
+            (cwd / "video.info.json").write_text('{"duration": 12.5}')
+            return str(clip)
+        if tool == "ffprobe":
+            if Path(args[-1]).read_text() == "broken":
+                raise RuntimeError("invalid media")
+            return json.dumps({"streams": [{"codec_type": "video", "duration": "0.000000"}],
+                               "format": {"duration": "12.5"}})
+        assert tool == "ffmpeg"
+        retry = "-noaccurate_seek" in args
+        seeks.append(retry)
+        if not retry and first_seek == "error":
+            raise RuntimeError("seek failed")
+        Path(args[-1]).write_bytes(b"jpeg" if retry else b"")
+
+    monkeypatch.setattr(video_eyes, "_run", run)
+    result = video_eyes.video_extract(url)
+    assert result["transcript"] == []
+    assert len(downloads) == broken_cache
+    if downloads:
+        args = downloads[0]
+        assert args[args.index("--ffmpeg-location") + 1] == str(tmp_path)
+    assert seeks == [False, True] * 12
+    assert [frame["t"] for frame in result["frames"]] == frame_timestamps(12.5, 12)
+
+
+def test_extract_rejects_long_video_before_whisper(monkeypatch, tmp_path):
+    monkeypatch.setattr(video_eyes, "ROOT", tmp_path)
+    monkeypatch.setattr("socket.getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("8.8.8.8", 0))])
+    url = "https://example.com/long"
+    directory = tmp_path / "work" / video_id(url)
+    directory.mkdir(parents=True)
+    (directory / "video").touch()
+    (directory / "video.info.json").write_text("{}")
+
+    def run(tool, *args, **kwargs):
+        assert tool == "ffprobe"
+        return '{"streams":[{"codec_type":"video","duration":"7201"},{"codec_type":"audio"}]}'
+
+    monkeypatch.setattr(video_eyes, "_run", run)
+    with pytest.raises(RuntimeError, match="7200"):
+        video_eyes.video_extract(url)
+
+
+def test_explain_caps_metadata_in_ollama_request(monkeypatch, tmp_path):
+    clip = tmp_path / "video"
+    monkeypatch.setattr(video_eyes, "video_extract", lambda *a: {
+        "video_path": str(clip), "frames": [], "transcript": [],
+        "metadata": {"title": "t" * 5000, "description": "d" * 1_000_000, "duration": 12.5},
+    })
+
+    class Ollama:
+        def open(self, request, timeout):
+            messages = json.loads(request.data)["messages"]
+            metadata = json.loads(messages[1]["content"])["evidence"]["metadata"]
+            assert metadata == {"title": "t" * 4000, "description": "d" * 4000, "duration": 12.5}
+            return io.StringIO('{"message":{"content":"Seen"}}')
+
+    monkeypatch.setattr(video_eyes, "build_opener", lambda *a: Ollama())
+    assert video_eyes.video_explain("https://example.com/video")["explanation"] == "Seen"

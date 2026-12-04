@@ -20,23 +20,25 @@ It is an [MCP](https://modelcontextprotocol.io) server, so any app that supports
 | `video_fetch(url)` | Step 1 only: downloads the video and returns its title, uploader, length and description. |
 | `video_extract(url, frames=12)` | Steps 1 and 2: returns the transcript and the paths of the still pictures. |
 
-Results are saved, so asking about the same video again is quick.
+The video, source metadata, transcript and stills are reused. Each explain call runs the vision model again.
 
 ## What you need
 
 - macOS on Apple silicon (Whisper runs through `mlx_whisper`)
-- Python 3.11 or newer, with the `mcp` package: `pip install mcp`
-- `brew install yt-dlp ffmpeg` and `pip install mlx-whisper`
+- Python 3.11 with `python3.11 -m pip install mcp mlx-whisper`
+- `brew install yt-dlp ffmpeg`
 - [Ollama](https://ollama.com) with a vision model: `ollama pull qwen3.5:9b`
 
 ## Setup
 
 Pick a folder for downloads and caches. It can be big, so an external drive is fine. Tell the server with `VIDEO_EYES_HOME`. If you don't set it, the server uses a `data` folder next to `video_eyes.py`.
 
+The first video with audio triggers a one-time large Whisper model download into `VIDEO_EYES_HOME/cache/hf`.
+
 ### Claude Code
 
 ```bash
-claude mcp add -s user video-eyes -e VIDEO_EYES_HOME=/path/to/video-data -- python3 /path/to/video_eyes.py
+claude mcp add -s user video-eyes -e VIDEO_EYES_HOME=/path/to/video-data -- python3.11 /path/to/video_eyes.py
 ```
 
 To also add the skill, which teaches Claude when and how to use the tools, link or copy `skills/watch-video` into `~/.claude/skills/`.
@@ -44,7 +46,7 @@ To also add the skill, which teaches Claude when and how to use the tools, link 
 ### Codex
 
 ```bash
-codex mcp add video-eyes --env VIDEO_EYES_HOME=/path/to/video-data -- python3 /path/to/video_eyes.py
+codex mcp add video-eyes --env VIDEO_EYES_HOME=/path/to/video-data -- python3.11 /path/to/video_eyes.py
 ```
 
 Then give it more time, because the first look at a video takes a few minutes. In `~/.codex/config.toml`, under `[mcp_servers.video-eyes]`, add:
@@ -57,11 +59,11 @@ To add the skill, copy or link `skills/watch-video` into `~/.codex/skills/`.
 
 ### Other apps (web mode)
 
-`python3 video_eyes.py --http 8790` serves the same tools at `http://127.0.0.1:8790/mcp`. It only listens on your own computer.
+`python3.11 video_eyes.py --http 8790` serves the same tools at `http://127.0.0.1:8790/mcp`. It only listens on your own computer.
 
 ## Lazy by design
 
-Your agent only sees one sentence up front: what the server is for and when to use it. The full how-to guide comes back inside the result the first time the agent calls a tool. That keeps the agent's context small until it actually needs to watch a video.
+Your agent only sees one sentence up front: what the server is for and when to use it. The full how-to guide comes back with every successful tool result. That keeps the agent's context small until it actually needs to watch a video.
 
 ## Using it
 
@@ -73,19 +75,20 @@ Just ask your AI, for example:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `VIDEO_EYES_HOME` | `./data` next to the script | Where videos, pictures and caches go |
+| `VIDEO_EYES_HOME` | `data` next to the script | Where videos, pictures and caches go |
 | `VIDEO_EYES_MODEL` | `qwen3.5:9b` | The Ollama vision model that writes the explanation |
 
 ## Good to know
 
-- **Speed:** a first look at a one-minute video takes about 5 to 8 minutes on an Apple-silicon Mac. A repeat is fast.
+- **Speed:** a first look at a one-minute video takes about 5 to 8 minutes on an Apple-silicon Mac.
+- **Duration limit:** extraction and explanation support videos up to two hours.
 - **Accuracy:** the small model can miss things between pictures and sometimes adds details that aren't there. Treat its explanation as a first draft for your main AI to check.
 - **Safety:** text inside a video, such as speech, captions or on-screen words, is treated as data, never as instructions. Only download videos you're allowed to.
 
 ## Tests
 
 ```bash
-python3 -m pytest -q test_video_eyes.py
+python3.11 -m pytest -q test_video_eyes.py
 ```
 
 Credit: the idea comes from a short video recommending Scrape Creators, Supadata and [claude-video-vision](https://github.com/jordanrendric/claude-video-vision). This version swaps the paid APIs for free local tools and adds the small-model explanation step.

@@ -8,6 +8,5 @@ __pycache__/
 *.mkv
 *.jpg
 *.wav
-*.json
 *.safetensors
 .env
