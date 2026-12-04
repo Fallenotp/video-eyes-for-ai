@@ -122,7 +122,11 @@ def _run(tool: str, *args: str, cwd: Path, timeout: int) -> str:
                TMPDIR=str(cwd), PYTHONDONTWRITEBYTECODE="1")
     env.pop("HF_HUB_OFFLINE", None)
     snapshots = hf_home / "hub" / f"models--{WHISPER_MODEL.replace('/', '--')}" / "snapshots"
-    if snapshots.is_dir() and any(snapshots.iterdir()):
+    if snapshots.is_dir() and any(
+        (revision / "config.json").is_file()
+        and ((revision / "weights.safetensors").is_file() or (revision / "weights.npz").is_file())
+        for revision in snapshots.iterdir()
+    ):
         env["HF_HUB_OFFLINE"] = "1"
     try:
         result = subprocess.run([_executable(tool), *args], cwd=cwd, env=env,

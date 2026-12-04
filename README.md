@@ -49,10 +49,10 @@ To also add the skill, which teaches Claude when and how to use the tools, link 
 codex mcp add video-eyes --env VIDEO_EYES_HOME=/path/to/video-data -- python3.11 /path/to/video_eyes.py
 ```
 
-Then give it more time, because the first look at a video takes a few minutes. In `~/.codex/config.toml`, under `[mcp_servers.video-eyes]`, add:
+For long videos, allow up to 30 minutes for speech-to-text plus 10 minutes for the vision model. In `~/.codex/config.toml`, under `[mcp_servers.video-eyes]`, add:
 
 ```toml
-tool_timeout_sec = 1200
+tool_timeout_sec = 2400
 ```
 
 To add the skill, copy or link `skills/watch-video` into `~/.codex/skills/`.

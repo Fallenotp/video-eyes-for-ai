@@ -95,20 +95,29 @@ def test_extract_replaces_broken_cache_with_real_silent_clip(monkeypatch):
         assert all(Path(frame["path"]).stat().st_size > 0 for frame in result["frames"])
 
 
-@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize(
+    "snapshot_files,offline",
+    [(None, "unset"), ((), "unset"), (("config.json",), "unset"),
+     (("config.json", "weights.safetensors"), "1"),
+     (("config.json", "weights.npz"), "1")],
+)
 @pytest.mark.parametrize("tool", ["yt-dlp", "ffmpeg", "ffprobe", "mlx_whisper"])
-def test_run_uses_path_and_sets_offline_for_snapshot(monkeypatch, tmp_path, cached, tool):
+def test_run_uses_path_and_sets_offline_for_snapshot(monkeypatch, tmp_path, snapshot_files, offline, tool):
     monkeypatch.setattr(video_eyes, "ROOT", tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     (tmp_path / "cache/hf").mkdir(parents=True)
-    if cached:
-        (tmp_path / "cache/hf/hub/models--mlx-community--whisper-large-v3-turbo"
-         / "snapshots/revision").mkdir(parents=True)
+    if snapshot_files is not None:
+        revision = (tmp_path / "cache/hf/hub/models--mlx-community--whisper-large-v3-turbo"
+                    / "snapshots/revision")
+        revision.mkdir(parents=True)
+        for name in snapshot_files:
+            blob = tmp_path / name
+            blob.touch()
+            (revision / name).symlink_to(blob)
     executable = tmp_path / tool
     executable.write_text('#!/bin/sh\nprintf "%s|%s" "$HF_HOME" "${HF_HUB_OFFLINE-unset}"\n')
     executable.chmod(0o755)
-    offline = "1" if cached else "unset"
     assert video_eyes._run(tool, cwd=tmp_path, timeout=5) == f"{tmp_path}/cache/hf|{offline}"
 
 
