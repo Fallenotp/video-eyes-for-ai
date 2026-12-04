@@ -57,7 +57,11 @@ To add the skill, copy or link `skills/watch-video` into `~/.codex/skills/`.
 
 ### Other apps (web mode)
 
-`python3 video_eyes.py --http 8790` serves the same tools at `http://127.0.0.1:8790/mcp`. It only listens on your own computer. To reach it from a web app like ChatGPT, you would have to put it behind your own secure HTTPS address with a login. That is not included here.
+`python3 video_eyes.py --http 8790` serves the same tools at `http://127.0.0.1:8790/mcp`. It only listens on your own computer.
+
+## Lazy by design
+
+Your agent only sees one sentence up front: what the server is for and when to use it. The full how-to guide comes back inside the result the first time the agent calls a tool. That keeps the agent's context small until it actually needs to watch a video.
 
 ## Using it
 

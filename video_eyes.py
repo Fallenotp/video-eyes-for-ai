@@ -25,7 +25,13 @@ METADATA_KEYS = (
     "title", "uploader", "duration", "upload_date",
     "description", "webpage_url", "extractor",
 )
-INSTRUCTIONS = """Use video_explain(url, question="", frames=12) by default to watch
+# Lazy MCP: agents see only this one sentence until they call a tool; GUIDE comes back with every result.
+INSTRUCTIONS = (
+    "Use video-eyes when you need to know what is in a video at a web link "
+    "(Instagram, TikTok, YouTube and most other sites): call "
+    "video_explain(url, question) to get a small local vision model's explanation."
+)
+GUIDE = """Use video_explain(url, question="", frames=12) by default to watch
 an HTTP or HTTPS video. It runs all three steps and returns a local vision model's
 timestamped explanation, transcript text, and metadata.
 For intermediate results, use video_fetch(url) to download or reuse the video
@@ -125,7 +131,7 @@ def video_fetch(url: str) -> dict[str, Any]:
                 downloaded.replace(source)
                 staged_info.replace(info)
         raw = json.loads(info.read_text())
-    return {"id": identifier, "video_path": str(source),
+    return {"guide": GUIDE, "id": identifier, "video_path": str(source),
             "metadata": {key: raw.get(key) for key in METADATA_KEYS}}
 
 
@@ -233,7 +239,8 @@ def video_explain(url: str, question: str = "", frames: int = 12) -> dict[str, A
         raise RuntimeError(f"Ollama chat failed: {exc}") from exc
     if not isinstance(explanation, str) or not explanation.strip():
         raise RuntimeError("Ollama returned an empty explanation.")
-    return {"explanation": explanation, "model": model, "metadata": metadata,
+    return {"guide": GUIDE, "explanation": explanation, "model": model,
+            "metadata": metadata,
             "transcript_text": " ".join(s["text"] for s in result["transcript"]),
             "frame_count": len(stills),
             "work_dir": str(Path(result["video_path"]).parent)}
